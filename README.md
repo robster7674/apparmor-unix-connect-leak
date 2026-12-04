@@ -21,7 +21,7 @@ This section is updated with the lore link once it is sent.
 | v6.17 | yes by the source (first release with 88fec3526e84; not run) |
 | v6.16 and older mainline | no (the commit is not in v6.16) |
 | longterm 6.12, 6.6, 6.1, 5.15, 5.10 | no (no `apparmor_unix_stream_connect()` in the latest of each) |
-| Ubuntu 7.0.0-42 | yes (reproduced) |
+| Ubuntu 7.0.0-42, 7.0.0-44 | yes (reproduced; 7.0.0-44 on fresh GCE VMs on 2026-12-04, see [below](#independent-repeat-on-fresh-gce-vms-2026-12-04)) |
 | Ubuntu 6.8 (noble) | no (its out-of-tree af_unix code, SAUCE commit `938de00f4fc1`, leaves the label NULL at alloc and guards the connect hook; see [below](#why-ubuntu-68-is-not-affected)) |
 
 ## The bug
@@ -148,6 +148,87 @@ independent of it. Full commit ids: `fd7cfd39c88596fec816639ad83cbf3e9d316372`,
 `988117cc1bb17338c586a4e21ade88b5397eac33`, `c44104f3642da720164042623e4832836aefdd8e`. The unpatched mainline head
 still leaks, three days after 4405c18c95d2.
 
+### Independent repeat on fresh GCE VMs (2026-12-04)
+
+Throwaway Ubuntu 24.04 VMs (`ubuntu-2404-noble-amd64-v20261130`, e2-standard-8 and e2-standard-2, europe-west1-b),
+`guest-test.sh` at a51550b80944, run as root with the kernel log cleared. The self-built kernels use Ubuntu's
+`config-7.0.0-44-generic` reduced with `localmodconfig`, BTF on, packaged with `bindeb-pkg`.
+
+| kernel | T1 n=0 / 1 / 20 | T3 frees | T4 |
+|---|---|---|---|
+| Ubuntu `6.8.0-151-generic` (GA) | freed / freed / freed | 2 of 2 | clean |
+| Ubuntu `7.0.0-44-generic` (HWE, newest in noble-updates), two VMs | freed / **not freed** / **not freed** | **1 of 2** | clean |
+| Ubuntu 7.0.0-44 source, self-built | freed / **not freed** / **not freed** | **1 of 2** | clean |
+| the same + 33ed50716251 (backported) | freed / **not freed** / **not freed** | **1 of 2** | clean |
+| the same + 33ed50716251 + `fix.patch` | freed / freed / freed | 2 of 2 | clean |
+| stable `v7.3.5` (988117cc1bb1) | freed / **not freed** / **not freed** | **1 of 2** | clean |
+| stable `v7.3.5` + `fix.patch` | freed / freed / freed | 2 of 2 | clean |
+
+## The other leak: `aa_get_newest_profile()` (`exec-test.sh`)
+
+The first leak in [How it was found](#how-it-was-found) (fixed upstream in 33ed50716251) makes every
+`aa_get_newest_profile()` call keep one profile reference. A task that enters a policy namespace looks up the
+namespace's `unconfined` profile that way, so the namespace is never freed. [`exec-test.sh`](exec-test.sh) tests it
+two ways, counting `aa_free_ns()` with bpftrace:
+
+| Test | What it does | Fixed kernel | With the bug |
+|---|---|---|---|
+| E2 | `mkdir` a namespace under `/sys/kernel/security/apparmor/policy/namespaces`, run `aa-exec -p :ns:unconfined -- true` N times (0, 1, 5), `rmdir` it. Needs only bpftrace and `aa-exec`. | freed for every N | N = 0 freed, N >= 1 not |
+| E1 | The same through Incus (6.0.0, from noble): launch a container (no init system, so no AF_UNIX connects), `incus exec` N times, delete it. | see below | see below |
+
+Results on the same VMs and kernels as above (2026-12-04):
+
+| kernel | E2 n=0 / 1 / 5 | E1 n=0 / 1 / 5 |
+|---|---|---|
+| Ubuntu `6.8.0-151-generic` | freed / **not freed** / **not freed** | not freed (all) |
+| Ubuntu `7.0.0-44-generic` and the self-built 7.0.0-44, with or without either fix | **not freed** (all) | not freed (all) |
+| stable `v7.3.5`, with or without `fix.patch` | freed / freed / freed | not freed (all) |
+
+What this shows:
+
+- **The `aa_get_newest_profile()` leak is in Ubuntu 6.8 and 7.0.0-44 and fixed in v7.3.5.** 6.8 shows the textbook
+  pattern in E2. Ubuntu fixed it in `7.0.0-45.45~24.04.1` (changelog "apparmor: fix refcount leak in
+  aa_get_newest_profile()"); 7.0.0-44, the newest in noble-updates on 2026-12-04, does not have it.
+- **On Ubuntu 7.0.0-44 no namespace removed with `rmdir` is ever freed**, not even with no exec at all. A hardware
+  watchpoint on the namespace's `unconfined` label refcount shows why: on 6.8, `rmdir` drops 7 references, 5 of them
+  from `aafs_evict()` as the namespace's apparmorfs files are unlinked, and the namespace is freed. On 7.0.0-44 the 5
+  `aafs_evict()` puts never happen, so 5 references stay. Backporting 33ed50716251 does not change this. `aafs_remove()`
+  is the same in 7.0.0-44 and v7.3.5, and v7.3.5 frees the namespace, so the difference is elsewhere; whether
+  mainline 7.0.y has it too was not tested.
+- **Incus namespaces were not freed on any kernel tried.** Reading the refcount 30 s after the container is deleted
+  ([`ns-refs.sh`](ns-refs.sh)) separates the causes:
+
+  | kernel | refs after launch | after 5 execs | left after delete, 0 execs / 5 execs |
+  |---|---|---|---|
+  | Ubuntu `7.0.0-44-generic` | 9 | 14 | 7 / 12 |
+  | Ubuntu 7.0.0-44 + 33ed50716251 + `fix.patch` | 8 | 8 | 6 / 6 |
+  | stable `v7.3.5` | 8 | 8 | 1 / 1 |
+
+  On 7.0.0-44 starting the container leaks one reference and every `incus exec` one more (the `aa_get_newest_profile()`
+  leak: the lookup is `aa_fqlookupn_profile(":incus-<name>_<var-lib-incus>:")` at start and of `unconfined` at each
+  exec). On v7.3.5 neither happens, but one reference stays. A watchpoint on the container's stacked label
+  (`incus-<name>_</var/lib/incus>//&:incus-<name>_<var-lib-incus>:unconfined`) on v7.3.5 + `fix.patch` ends at one
+  reference as well; restarting incusd does not release it. Its holder is not identified yet.
+
+Per-job cost, 100 synthetic CI jobs (launch, one exec making 50 AF_UNIX stream connects inside the container, four
+more execs, delete; 10 warm-up jobs first; `drop_caches` and 15 s before each reading):
+
+| kernel | VM | SUnreclaim per job | namespaces freed |
+|---|---|---|---|
+| Ubuntu `7.0.0-44-generic` | e2-standard-8 | 402 kB | 0 of 100 |
+| Ubuntu 7.0.0-44 self-built | e2-standard-8 | 405 kB | 0 of 100 |
+| the same + 33ed50716251 | e2-standard-8 | 403 kB | 0 of 100 |
+| the same + 33ed50716251 + `fix.patch` | e2-standard-8 | 405 kB | 0 of 100 |
+| Ubuntu `6.8.0-151-generic` | e2-standard-2 | 304 kB | 0 of 100 |
+| stable `v7.3.5` | e2-standard-2 | 285 kB | 0 of 100 |
+| stable `v7.3.5` + `fix.patch` | e2-standard-2 | 289 kB | 0 of 100 |
+
+Neither fix changes the per-job growth measurably in this job, because the container's namespace (and what it holds)
+is kept on every kernel for the other reasons above. SUnreclaim also counts slab pages that are only partly used and
+other per-container kernel state (23 more dying memory cgroups after 100 jobs on 7.0.0-44), so the per-job figure is an
+upper bound for what AppArmor keeps, not a measurement of it. The figures differ between the two VM sizes, so compare
+rows only within one VM.
+
 ## Run it yourself
 
 - **Actions:** `x86_64 kernel matrix` (`x86.yml`) resolves the newest longterm, stable and mainline head from
@@ -160,6 +241,9 @@ still leaks, three days after 4405c18c95d2.
   QEMU. They are test scaffolding, not polished tools.
 - **On a live host:** `KEEP_DMESG=1 bash guest-test.sh` as root runs the same tests without clearing the kernel log. It
   needs `bpftrace`, `apparmor_parser`, `aa-exec` and python3, and it loads and removes profiles named `t1n*` and `t3`.
+- **The other leak:** `bash exec-test.sh` as root runs E2, and E1 when Incus is installed (it builds a minimal noble
+  image with debootstrap the first time). `ns-refs.sh` prints the references an Incus namespace keeps. Neither is in the
+  workflows yet: the defconfig guest kernels there are not set up for Incus.
 
 ## Side finding
 
