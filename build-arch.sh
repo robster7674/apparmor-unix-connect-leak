@@ -21,9 +21,17 @@ O=/root/out/$A; mkdir -p "$O"
 W=${WT:-/root/k-$A}
 if [ ! -e "$W/.git" ]; then
   if [ -e /root/k/.git ]; then git -C /root/k worktree add -q --detach "$W" "$SHA"
-  else mkdir -p "$W" && cd "$W" && git init -q && git remote add origin "$REPO" && { git fetch -q --depth 1 origin "$SHA" || { [ -n "$REF" ] && git fetch -q --depth 1 origin "$REF"; }; } && git checkout -q --detach "$SHA"; fi
+  else mkdir -p "$W"; git -C "$W" init -q; fi
 fi
-cd "$W" && git checkout -q --detach "$SHA" && git log -1 --format='%H %s' > "$O/base-commit.txt"
+cd "$W"
+# Plain commands, not an && chain: set -e ignores a failure anywhere in a chain but its last command, so a failed checkout
+# used to rebuild whatever the tree held. A worktree that lacks SHA (a second commit, or another REPO) fetches it first.
+if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
+  git fetch -q --depth 1 "$REPO" "$SHA" || { [ -n "$REF" ] && git fetch -q --depth 1 "$REPO" "$REF"; } \
+    || { echo "cannot fetch $SHA from $REPO"; exit 1; }
+fi
+git checkout -q --detach "$SHA"
+git log -1 --format='%H %s' > "$O/base-commit.txt"
 mk -s defconfig
 c=scripts/config
 $c -e SECURITY -e SECURITY_NETWORK -e SECURITYFS -e AUDIT \
