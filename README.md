@@ -203,12 +203,33 @@ What this shows:
   | Ubuntu `7.0.0-44-generic` | 9 | 14 | 7 / 12 |
   | Ubuntu 7.0.0-44 + 33ed50716251 + `fix.patch` | 8 | 8 | 6 / 6 |
   | stable `v7.3.5` | 8 | 8 | 1 / 1 |
+  | `v7.3.5` + `fix.patch` + [`fix-b.patch`](fix-b.patch) (2026-12-06) | 8 | 8 | freed / freed |
 
   On 7.0.0-44 starting the container leaks one reference and every `incus exec` one more (the `aa_get_newest_profile()`
   leak: the lookup is `aa_fqlookupn_profile(":incus-<name>_<var-lib-incus>:")` at start and of `unconfined` at each
   exec). On v7.3.5 neither happens, but one reference stays. A watchpoint on the container's stacked label
   (`incus-<name>_</var/lib/incus>//&:incus-<name>_<var-lib-incus>:unconfined`) on v7.3.5 + `fix.patch` ends at one
-  reference as well; restarting incusd does not release it. Its holder is not identified yet.
+  reference as well; restarting incusd does not release it.
+- **That last reference is a cycle in AppArmor, and Incus is not needed to hit it** (2026-12-06, v7.3.5). A stack
+  `p//&:ns:unconfined` is a compound label in the child namespace's labelset; it holds the namespace's `unconfined`,
+  and its own proxy holds a reference on it (`aa_alloc_proxy()`) until the label is replaced. `destroy_ns()` takes the
+  namespace off its parent's list but never updates or destroys its labelset (only `aa_free_ns()` does), and later
+  profile removals walk only namespaces still on the list. So nothing replaces the stack, the proxy keeps it, it keeps
+  the namespace, and `aa_free_ns()` never runs. Incus removes the namespace before the instance profile; the other
+  order leaks too. [`stack-test.sh`](stack-test.sh) shows it with `aa-exec` alone; [`fix-b.patch`](fix-b.patch) updates
+  the namespace's stale labels in `destroy_ns()` (a running task keeps `p`, now stacked with the parent's
+  `unconfined`). Mainline at d14d00a5 (2026-12-05) has the same `destroy_ns()`. Not sent upstream.
+
+  | stack-test.sh case | v7.3.5 | v7.3.5 + `fix.patch` | + `fix-b.patch` |
+  |---|---|---|---|
+  | S0 `aa-exec -p :ns:unconfined`, rmdir (control) | FREED | FREED | FREED |
+  | S1 load p, `aa-exec -p 'p//&:ns:unconfined'`, rmdir ns, remove p (Incus's order) | NOT_FREED | NOT_FREED | FREED |
+  | S2 the same, remove p before the rmdir | NOT_FREED | NOT_FREED | FREED |
+
+  Run in the defconfig QEMU guest of `build-arch.sh` under KVM, and S0-S2 again on the host with Ubuntu's config,
+  where `ns-refs.sh` gave the last row of the table above. `guest-test.sh` T1-T4 give the same results with
+  `fix-b.patch` as with `fix.patch` alone. A task inside the stack whose profile denies a read is still denied after
+  the rmdir, with and without `fix-b.patch`.
 
 Per-job cost, 100 synthetic CI jobs (launch, one exec making 50 AF_UNIX stream connects inside the container, four
 more execs, delete; 10 warm-up jobs first; `drop_caches` and 15 s before each reading):
@@ -242,8 +263,10 @@ rows only within one VM.
 - **On a live host:** `KEEP_DMESG=1 bash guest-test.sh` as root runs the same tests without clearing the kernel log. It
   needs `bpftrace`, `apparmor_parser`, `aa-exec` and python3, and it loads and removes profiles named `t1n*` and `t3`.
 - **The other leak:** `bash exec-test.sh` as root runs E2, and E1 when Incus is installed (it builds a minimal noble
-  image with debootstrap the first time). `ns-refs.sh` prints the references an Incus namespace keeps. Neither is in the
-  workflows yet: the defconfig guest kernels there are not set up for Incus.
+  image with debootstrap the first time). `ns-refs.sh` prints the references an Incus namespace keeps, and
+  `stack-test.sh` tests the namespace cycle with `aa-exec` and `apparmor_parser` only. None of the
+  three is in the workflows yet (their defconfig guest kernels are not set up for Incus; `stack-test.sh` does run in
+  them by hand).
 
 ## Side finding
 

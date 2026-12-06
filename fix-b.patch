@@ -1,0 +1,51 @@
+From 87ed6371d2aec4b2d0fd1785e6709b67bda18879 Mon Sep 17 00:00:00 2001
+From: Rob <rob@performanceinsights.ai>
+Date: Sun, 6 Dec 2026 07:39:30 +0100
+Subject: [PATCH] apparmor: update a namespace's labels when it is removed
+
+A compound label whose last component is in a policy namespace, such as
+the stack p//&:ns:unconfined that Incus/LXC put containers in, lives in
+that namespace's labelset. Like every label it is referenced by its own
+proxy until it is replaced, and it holds the namespace's unconfined
+profile, so it pins the namespace.
+
+destroy_ns() takes the namespace off its parent's sub_ns list and
+redirects its unconfined proxy, but never walks its labelset: later
+profile removals update only namespaces still on a sub_ns list, and the
+set is only destroyed in aa_free_ns(), which cannot run while the label
+holds the namespace. The label, its proxy and the namespace are never
+freed. Incus removes the namespace before the instance profile, so every
+container leaks one.
+
+Update the stale labels in destroy_ns() while the set is still
+reachable. A stack keeps its other components ({p, parent:unconfined}),
+so tasks still running keep their confinement.
+---
+ security/apparmor/policy_ns.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/security/apparmor/policy_ns.c b/security/apparmor/policy_ns.c
+index ae9168c1a..52c8a2178 100644
+--- a/security/apparmor/policy_ns.c
++++ b/security/apparmor/policy_ns.c
+@@ -322,6 +322,17 @@ static void destroy_ns(struct aa_ns *ns)
+ 		__aa_proxy_redirect(ns_unconfined(ns),
+ 				    ns_unconfined(ns->parent));
+ 		write_unlock_irqrestore(&ns->labels.lock, flags);
++
++		/*
++		 * A compound label in this ns's labelset (e.g. a stack
++		 * p//&:ns:unconfined) holds a ref on this ns through its
++		 * profiles, and its proxy holds a ref on it until the label
++		 * is replaced. Once the ns is off its parent's sub_ns list no
++		 * later policy change walks this set, and the set is only
++		 * destroyed when the ns is freed, so nothing would drop that
++		 * ref. Replace the now stale labels while the set is reachable.
++		 */
++		__aa_labelset_update_subtree(ns);
+ 	}
+ 	__aafs_ns_rmdir(ns);
+ 	mutex_unlock(&ns->lock);
+-- 
+2.43.0
+
