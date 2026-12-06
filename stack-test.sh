@@ -16,10 +16,13 @@ watch_start() {
   bpftrace -q -e "BEGIN { printf(\"READY\n\"); } fentry:aa_free_ns /strncmp(str(args->ns->base.name), \"$1\", ${#1}) == 0/ { @n++; }
     interval:s:$2 { exit(); } END { printf(\"FREES %d\n\", @n); clear(@n); }" > "$3" 2>&1 &
   WPID=$!
-  for _ in $(seq 600); do grep -q READY "$3" && return 0; kill -0 $WPID 2>/dev/null || break; sleep 0.5; done
+  for _ in $(seq 600); do grep -qs READY "$3" && return 0; kill -0 $WPID 2>/dev/null || break; sleep 0.5; done
   echo "bpftrace did not attach:"; cat "$3"; return 1
 }
-verdict() { [ "${1:-0}" -ge 1 ] && echo FREED || echo NOT_FREED; }
+# No FREES line (bpftrace died) is an error, not NOT_FREED: only a clean run may read as finding B.
+verdict() { [ -z "$1" ] && echo ERROR || { [ "$1" -ge 1 ] && echo FREED || echo NOT_FREED; }; }
+unload_p() { apparmor_parser -q -R <(printf 'profile %s {\n}\n' "$1") || { echo "removing $1 failed"; exit 1; }; }
+rmdir_ns() { rmdir "$NSDIR/$1" || { echo "rmdir $1 failed"; exit 1; }; }
 load_p() { printf 'profile %s flags=(complain) {\n}\n' "$1" | apparmor_parser -q -a || exit 1; }
 
 for c in S0 S1 S2; do
@@ -29,9 +32,9 @@ for c in S0 S1 S2; do
   else load_p "$p"; aa-exec -p "$p//&:$ns:unconfined" -- cat /proc/self/attr/current || exit 1; fi
   watch_start "$ns" "$WAIT" "$D/$c" || exit 1
   case $c in
-    S0) rmdir "$NSDIR/$ns" ;;
-    S1) rmdir "$NSDIR/$ns"; apparmor_parser -q -R <(printf 'profile %s {\n}\n' "$p") ;;
-    S2) apparmor_parser -q -R <(printf 'profile %s {\n}\n' "$p"); rmdir "$NSDIR/$ns" ;;
+    S0) rmdir_ns "$ns" ;;
+    S1) rmdir_ns "$ns"; unload_p "$p" ;;
+    S2) unload_p "$p"; rmdir_ns "$ns" ;;
   esac
   wait "$WPID"; f=$(awk '/^FREES/{print $2}' "$D/$c")
   echo "RESULT $c frees=$f $(verdict "$f")"
