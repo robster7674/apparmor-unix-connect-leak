@@ -1,5 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rob <rob@performanceinsights.ai>
+Date: Mon, 7 Dec 2026 09:59:13 +0100
+Subject: [PATCH] apparmor: fix apparmorfs dentry leak: use
+ simple_start_creating() (backport to v7.0.14)
+
+Backport of upstream commit 5c6c7ae93236 ("Apparmor: Use
+simple_start_creating() / simple_done_creating()", v7.1-rc1) to v7.0.14.
+The upstream message calls it a cleanup; it also fixes a leak.
+
+aafs_create() leaves every apparmorfs dentry with two references:
+lookup_noperm() gives one, __aafs_setup_d_inode() adds a dget(), and
+nothing drops either. Since 7bb1eb45e43c ("VFS: introduce
+start_removing_dentry()", v6.19-rc1), aafs_remove() takes a third
+reference and drops two, so d_delete() sees a count of 2. It then only
+unhashes the dentry and skips dentry_unlink_inode(): the inode is never
+iput() and aafs_evict() never runs. That drops the label references the
+namespace's files hold (revision, .load, .replace, .remove, namespaces),
+so a policy namespace removed with rmdir is never freed. Every profile
+replace or removal leaks its apparmorfs inodes the same way.
+
+simple_done_creating() drops the lookup reference, so a created dentry
+holds one.
+
+Differences from the upstream commit: the first hunk is applied by hand
+(v7.0.14's aafs_create() has extra lines), and aa_mk_null_file() skips
+simple_done_creating() when simple_start_creating() failed, because
+v7.0.14's simple_done_creating() has no IS_ERR() check (upstream's
+end_dirop() has one in later kernels).
+
+Fixes: 7bb1eb45e43c ("VFS: introduce start_removing_dentry()")
+---
+ security/apparmor/apparmorfs.c | 35 +++++++++-------------------------
+ 1 file changed, 9 insertions(+), 26 deletions(-)
+
 diff --git a/security/apparmor/apparmorfs.c b/security/apparmor/apparmorfs.c
-index 242c71b3f..ac0ffcb03 100644
+index 242c71b..c120396 100644
 --- a/security/apparmor/apparmorfs.c
 +++ b/security/apparmor/apparmorfs.c
 @@ -351,35 +351,24 @@ static struct dentry *aafs_create(const char *name, umode_t mode,
@@ -62,7 +97,7 @@ index 242c71b3f..ac0ffcb03 100644
  	}
  
  	inode->i_ino = get_next_ino();
-@@ -2649,18 +2637,12 @@ static int aa_mk_null_file(struct dentry *parent)
+@@ -2649,18 +2637,13 @@ static int aa_mk_null_file(struct dentry *parent)
  	aa_null.dentry = dget(dentry);
  	aa_null.mnt = mntget(mount);
  
@@ -72,7 +107,8 @@ index 242c71b3f..ac0ffcb03 100644
 -	dput(dentry);
  out:
 -	inode_unlock(d_inode(parent));
-+	simple_done_creating(dentry);
++	if (!IS_ERR(dentry))
++		simple_done_creating(dentry);
  	simple_release_fs(&mount, &count);
  	return error;
  }
