@@ -25,8 +25,8 @@ holds one.
 Differences from the upstream commit: the first hunk is applied by hand
 (v7.0.14's aafs_create() has extra lines), and aa_mk_null_file() skips
 simple_done_creating() when simple_start_creating() failed, because
-v7.0.14's simple_done_creating() has no IS_ERR() check (upstream's
-end_dirop() has one in later kernels).
+v7.0.14's simple_done_creating() has no IS_ERR() check (in v7.3.5 it
+goes through end_creating() and end_dirop(), which skip an ERR_PTR).
 
 Fixes: 7bb1eb45e43c ("VFS: introduce start_removing_dentry()")
 ---
