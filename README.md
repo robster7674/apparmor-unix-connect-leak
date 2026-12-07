@@ -6,7 +6,11 @@ leaks one reference to the connecting task's label. A label that is never releas
 namespace allocated after the profile is removed or replaced.
 
 This repository holds the one-line fix ([`fix.patch`](fix.patch)), the reproducer and test scripts, and the workflows
-that run them on real kernels. Everything below can be re-run from here.
+that run them on real kernels. Everything below can be re-run from here. It also documents three namespace leaks found
+while tracing it, all in the section [The other leak](#the-other-leak-aa_get_newest_profile-exec-testsh): the
+`aa_get_newest_profile()` leak (fixed upstream in 33ed50716251), **finding A** (apparmorfs dentries on 6.19 to 7.0.y,
+patch [`fix-a-7.0.14.patch`](fix-a-7.0.14.patch)) and **finding B** (a label cycle in `destroy_ns()`, patch
+[`fix-b.patch`](fix-b.patch)).
 
 **Status:** on 2026-11-20 it was unfixed in mainline, `apparmor-next` and `apparmor-next-next`, with no other report
 on lore.kernel.org or in the apparmor-kernel GitLab; mainline still leaks as of 2026-11-21 (see the results). The patch is going to the AppArmor list as an ordinary public patch.
@@ -181,20 +185,63 @@ Results on the same VMs and kernels as above (2026-12-04):
 | kernel | E2 n=0 / 1 / 5 | E1 n=0 / 1 / 5 |
 |---|---|---|
 | Ubuntu `6.8.0-151-generic` | freed / **not freed** / **not freed** | not freed (all) |
-| Ubuntu `7.0.0-44-generic` and the self-built 7.0.0-44, with or without either fix | **not freed** (all) | not freed (all) |
+| Ubuntu `7.0.0-44-generic` and the self-built 7.0.0-44, with or without `fix.patch` and 33ed50716251 | **not freed** (all; finding A, below) | not freed (all) |
 | stable `v7.3.5`, with or without `fix.patch` | freed / freed / freed | not freed (all) |
+
+On 7.0.0-44 E2 fails for another reason as well: even with `fix.patch` and 33ed50716251 the namespace stays allocated
+there, because of finding A (below).
 
 What this shows:
 
 - **The `aa_get_newest_profile()` leak is in Ubuntu 6.8 and 7.0.0-44 and fixed in v7.3.5.** 6.8 shows the textbook
   pattern in E2. Ubuntu fixed it in `7.0.0-45.45~24.04.1` (changelog "apparmor: fix refcount leak in
   aa_get_newest_profile()"); 7.0.0-44, the newest in noble-updates on 2026-12-04, does not have it.
-- **On Ubuntu 7.0.0-44 no namespace removed with `rmdir` is ever freed**, not even with no exec at all. A hardware
-  watchpoint on the namespace's `unconfined` label refcount shows why: on 6.8, `rmdir` drops 7 references, 5 of them
-  from `aafs_evict()` as the namespace's apparmorfs files are unlinked, and the namespace is freed. On 7.0.0-44 the 5
-  `aafs_evict()` puts never happen, so 5 references stay. Backporting 33ed50716251 does not change this. `aafs_remove()`
-  is the same in 7.0.0-44 and v7.3.5, and v7.3.5 frees the namespace, so the difference is elsewhere; whether
-  mainline 7.0.y has it too was not tested.
+- **Finding A: on Ubuntu 7.0.0-44 no namespace removed with `rmdir` is ever freed**, not even with no exec at all. This is an
+  upstream bug in 6.19 to 7.0.y, not an Ubuntu patch (finding A, root cause verified on GCE 2026-12-06). A hardware
+  watchpoint on the namespace's `unconfined` label refcount shows it: on 6.8, `rmdir` drops 7 references, 5 of them
+  from `aafs_evict()` as the namespace's apparmorfs files are unlinked, and the namespace is freed. On 7.0.0-44 and on
+  unmodified v7.0.14 the 5 `aafs_evict()` puts never happen (7 -> 5), so 5 references stay. They belong to the five
+  namespace files whose `i_private` is `&ns->unconfined->label.count`: `revision`, `.load`, `.replace`, `.remove` and
+  `namespaces`. Backporting 33ed50716251 does not change this.
+  - **Cause.** `aafs_create()` leaves every apparmorfs dentry with 2 references (`lookup_noperm()` gives one,
+    `__aafs_setup_d_inode()` adds a `dget()`, nothing drops either). Commit 7bb1eb45e43c ("VFS: introduce
+    start_removing_dentry()", v6.19-rc1) rewrote `aafs_remove()` so that it takes a third reference and drops two, so
+    the counts go 2 -> 3 -> 2 and `d_delete()` sees 2. It then only unhashes the dentry and skips
+    `dentry_unlink_inode()`; the inode is never `iput()` and `aafs_evict()` never runs. On 6.8 `d_delete()` sees 1.
+    `aafs_remove()` is the same in 7.0.0-44 and v7.3.5; the difference is in `aafs_create()`.
+  - **Fix.** Upstream 5c6c7ae93236 ("Apparmor: Use simple_start_creating() / simple_done_creating()", NeilBrown,
+    v7.1-rc1): `simple_done_creating()` drops the lookup reference, so a created dentry holds 1. Its message calls it a
+    cleanup and it has no `Fixes:` tag, so it was not backported to 6.19.y or 7.0.y. [`fix-a-7.0.14.patch`](fix-a-7.0.14.patch)
+    is a backport to v7.0.14 (the first hunk applied by hand, because 7.0.14's `aafs_create()` has extra lines). It
+    differs from upstream in one place: v7.0.14's `simple_done_creating()` has no `IS_ERR()` check (v7.3.5's goes through
+    `end_dirop()`, which has one), so `aa_mk_null_file()` skips it when `simple_start_creating()` failed. The kernels in
+    the table below ran the patch without that two-line guard; it only matters on the error path, which none of the tests
+    reach. The patch with the guard applies with `git am` to `security/apparmor/apparmorfs.c` of v7.0.14; the version
+    without it also applied to Ubuntu 7.0.0-44 unchanged, and the guarded one was not tried on the Ubuntu tree. Not sent
+    to stable or Ubuntu.
+  - **Affected:** v7.0 to v7.0.14 (newest tag; v7.0.14 run), Ubuntu HWE 7.0.0-44 and the stock GCE `7.0.0-1021-gcp`
+    (both run), and, by source only (not built or run, and `fix-a-7.0.14.patch` was not tried on them), v6.19 to v6.19.14
+    and Ubuntu 7.0.0-45 (`Ubuntu-hwe-7.0-7.0.0-45.45_24.04.2`; `aafs_create()` and `aafs_remove()` are unchanged). **Not affected:** 6.18 and older (6.8 run) and v7.1-rc1 and later (v7.3.5 run).
+  - **Measured** on GCE, kernels built from Ubuntu's `config-7.0.0-44-generic` with localmodconfig and BTF, `exec-test.sh`
+    E2 at fa734290f02f, watchpoint on the namespace's `unconfined` label count during `rmdir`:
+
+    | kernel | E2 n=0 / 1 / 5 | watchpoint during rmdir | `aafs_evict` puts |
+    |---|---|---|---|
+    | `7.0.0-1021-gcp` (stock GCE image) | not freed (all) | 7 -> 5 | 0 |
+    | stable `v7.0.14`, unmodified | not freed (all) | 7 -> 5 | 0 |
+    | `v7.0.14` + `fix-a-7.0.14.patch` | **freed** / not freed / not freed | 7 -> 0, freed | 5 |
+    | `v7.0.14` + `fix-a-7.0.14.patch` + 33ed50716251 | freed / freed / freed | 7 -> 0 | 5 |
+    | Ubuntu `7.0.0-44` + `fix-a-7.0.14.patch` (2 runs) | **freed** / not freed / not freed | 7 -> 0 | 5 |
+
+    With the fix, `aafs_evict()` is reached through `d_delete()` -> `dentry_unlink_inode()` -> `iput()` -> `evict()`, the
+    same path as on 6.8. N >= 1 still fails with the fix alone: that is the `aa_get_newest_profile()` leak
+    (33ed50716251, in neither v7.0.14 nor 7.0.0-44). With both fixes every case is freed. E2 n=0 already detects finding
+    A, so it needs no test of its own.
+  - **Profile replace leaks too.** Without the fix, every profile replace or removal also leaves its apparmorfs
+    dentries and inodes behind. Load a profile, run 50 x `apparmor_parser -r` with a different rule each time, then `-R`
+    (51 loads in all): `7.0.0-1021-gcp` unpatched, 0 `aafs_evict()` calls; Ubuntu 7.0.0-44 + `fix-a-7.0.14.patch`, 315.
+    Profiles and proxies were freed on both kernels (50 or 51 of 51). The policy blob (`aa_loaddata`) was freed on
+    neither, with the patch either: something else holds it. That was not investigated, and 6.8 and v7.3.5 were not measured.
 - **Incus namespaces were not freed on any kernel tried.** Reading the refcount 30 s after the container is deleted
   ([`ns-refs.sh`](ns-refs.sh)) separates the causes:
 
@@ -210,7 +257,7 @@ What this shows:
   exec). On v7.3.5 neither happens, but one reference stays. A watchpoint on the container's stacked label
   (`incus-<name>_</var/lib/incus>//&:incus-<name>_<var-lib-incus>:unconfined`) on v7.3.5 + `fix.patch` ends at one
   reference as well; restarting incusd does not release it.
-- **That last reference is a cycle in AppArmor, and Incus is not needed to hit it** (2026-12-06, v7.3.5). A stack
+- **Finding B: that last reference is a cycle in AppArmor, and Incus is not needed to hit it** (2026-12-06, v7.3.5). A stack
   `p//&:ns:unconfined` is a compound label in the child namespace's labelset; it holds the namespace's `unconfined`,
   and its own proxy holds a reference on it (`aa_alloc_proxy()`) until the label is replaced. `destroy_ns()` takes the
   namespace off its parent's list but never updates or destroys its labelset (only `aa_free_ns()` does), and later
