@@ -1,0 +1,39 @@
+apparmor: fix label refcount leak in apparmor_unix_stream_connect()
+
+Since commit 88fec3526e84 ("apparmor: make sure unix socket labeling
+is correctly updated."), apparmor_sk_alloc_security() takes a
+reference on the current task's label for every new sock. That
+includes newsk, which unix_stream_connect() allocates through
+unix_create1() before it calls security_unix_stream_connect().
+
+apparmor_unix_stream_connect() then assigns new_ctx->label a reference
+to the peer's label without putting the one taken in sk_alloc, so every
+successful AF_UNIX stream connect leaks one reference to the connecting
+task's label. Commit f3c0675bb9e0 ("apparmor: fix test error: WARNING
+in apparmor_unix_stream_connect") removed the AA_BUG() that asserted
+new_ctx->label was still NULL here, but did not drop the reference.
+
+The leaked references keep the label, its profiles and their policy
+namespace allocated after the profile is removed or replaced. On a host
+that loads and removes a profile and namespace per container this shows
+up as steadily growing unreclaimable slab.
+
+Put the old label before the assignment, as
+apparmor_socket_post_create(), apparmor_socket_socketpair() and
+apparmor_sk_clone_security() already do.
+
+Tested under QEMU on 4405c18c95d2 (v7.4-rc3+) on x86_64, arm64 and
+riscv64, and on v6.18.64, v7.3.5 and c44104f3642d on x86_64: load a
+profile, make N stream connects from a task confined by it, remove the
+profile and count aa_free_profile() calls with bpftrace. Unpatched, the
+profile is freed for N=0 and never for N=1 or N=20; patched, it is
+freed in all three cases. SO_PEERSEC on both ends is unchanged, and the
+log has no refcount_t, BUG or WARNING lines with
+CONFIG_SECURITY_APPARMOR_DEBUG_ASSERTS and kmemleak enabled.
+
+The leak was found and this patch, its changelog and the test scripts
+were written with an AI coding assistant (Claude Code), while tracing
+slab growth on a CI host with bpftrace. I reviewed and tested them.
+
+Fixes: 88fec3526e84 ("apparmor: make sure unix socket labeling is correctly updated.")
+Cc: stable@vger.kernel.org

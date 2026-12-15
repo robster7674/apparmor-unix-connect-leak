@@ -1,0 +1,35 @@
+apparmor: fix namespace leak through stale labels in destroy_ns()
+
+A compound label whose last component is in a policy namespace, such as
+the stack p//&:ns:unconfined that Incus and LXC put containers in, lives
+in that namespace's labelset. Like every label it is referenced by its
+own proxy until it is replaced, and it holds the namespace's unconfined
+profile, so it pins the namespace.
+
+destroy_ns() takes the namespace off its parent's sub_ns list and
+redirects its unconfined proxy, but never walks its labelset. Later
+profile removals update only namespaces still on a sub_ns list, and the
+set is only destroyed in aa_free_ns(), which cannot run while the label
+holds the namespace. The label, its proxy and the namespace are never
+freed. This happens whether the namespace or the profile p is removed
+first; Incus removes the namespace first, so every container leaks one
+namespace.
+
+Update the stale labels in destroy_ns() while the set is still
+reachable. A stack keeps its other components (p and the parent's
+unconfined), so tasks still running keep their confinement.
+
+Tested on v7.3.5 on x86_64, with the apparmor_unix_stream_connect()
+refcount fix applied so that leak does not mask this one: create a
+namespace, load a profile p, run a task under p//&:ns:unconfined,
+remove the namespace and p in either order and count aa_free_ns() calls
+with bpftrace. Without this patch the namespace is never freed; with it
+the namespace is freed in both orders. A namespace entered without a
+stack is freed either way. The namespace of an Incus 6.0 container,
+which kept one reference after the container was deleted, is freed too.
+A task in the stack whose profile denies a read is still denied after
+the namespace is removed.
+
+The leak was found and this patch, its changelog and the test scripts
+were written with an AI coding assistant (Claude Code). I reviewed and
+tested them.

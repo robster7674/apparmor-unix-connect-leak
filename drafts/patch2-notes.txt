@@ -1,0 +1,33 @@
+RFC because I would like your view on three points:
+
+- Is destroy_ns() the right place? It holds ns->lock, which
+  __aa_labelset_update_subtree() requires, and the labelset is still
+  reachable there. You may prefer to break the cycle elsewhere.
+- I have not identified a commit for a Fixes: tag. destroy_ns() has had
+  this shape for a long time; I did not bisect.
+- I have not confirmed the test kernels had lockdep enabled, and I ran
+  this on v7.3.5 only. destroy_ns() is the same in mainline
+  741be8d29b7e (2026-12-14) and apparmor-next 6628e7d4c6b2, and the
+  patch applies to mainline with a 2-line offset, but I did not run it
+  there.
+
+Reproducer (stack-test.sh needs only aa-exec, apparmor_parser and
+bpftrace; ns-refs.sh reads an Incus namespace's count) and results:
+https://github.com/robster7674/apparmor-unix-connect-leak
+
+Two related notes from the same hunt, no patch from me for either:
+
+- v6.19 to v7.0.y: no namespace removed with rmdir is freed and every
+  profile replace leaves its apparmorfs inodes behind. aafs_create()
+  leaves each dentry with two references, and since 7bb1eb45e43c ("VFS:
+  introduce start_removing_dentry()") aafs_remove() no longer gets the
+  count to 1, so aafs_evict() never runs. 5c6c7ae93236 ("Apparmor: Use
+  simple_start_creating() / simple_done_creating()", v7.1-rc1) fixes it
+  but is described as a cleanup and has no Fixes: tag. Both stable
+  branches are closed now, so this matters for distribution 7.0 kernels
+  only. I am filing it with Ubuntu (reproduced on 7.0.0-44).
+- With that fix applied to 7.0.0-44, 51 loads of one profile
+  (50 x apparmor_parser -r, then -R) freed the profiles and proxies but
+  I saw no free of the aa_loaddata blobs. I have not looked into what
+  holds them, nor measured 6.8 or v7.3.5, so this may be a flaw in my
+  probe and not a leak.

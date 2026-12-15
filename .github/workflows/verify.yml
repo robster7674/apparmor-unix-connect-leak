@@ -1,0 +1,88 @@
+name: verify drafts
+# One-off check of the upstream drafts on clean runners (verify/ and drafts/ on this branch): the checklist's steps
+# for both patches on mainline and on apparmor-next, three kernels each (base, patch 1, patches 1+2) with lockdep in a
+# fresh QEMU guest, and the two Launchpad test cases on stock Ubuntu kernels.
+on:
+  push:
+    branches: ["verify/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  drafts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [mainline, apparmor-next]
+    name: drafts on ${{ matrix.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Host info
+        run: uname -a; nproc; free -g; df -h / /mnt; ls -l /dev/kvm || true
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            build-essential flex bison bc libelf-dev libssl-dev dwarves git git-email ca-certificates cpio kmod \
+            qemu-system-x86 qemu-utils cloud-image-utils python3 python3-ply python3-git rsync curl
+      - name: Checklist steps and kernel builds
+        env:
+          BASE: ${{ matrix.base }}
+        run: |
+          sudo mkdir -p /mnt/k && sudo chown "$USER" /mnt/k
+          mkdir -p results
+          set -o pipefail
+          verify/drafts.sh "$BASE" "$PWD/results" 2>&1 | tee results/drafts.log
+      - name: Guest tests
+        run: |
+          sudo install -m 755 vm.sh guest-test.sh stack-test.sh verify/lockdep-check.sh /root/
+          sudo mkdir -p /root/out
+          for k in base p1 p1p2; do
+            sudo /root/vm.sh x86 "v-$k" prep
+            sudo TESTS="guest-test.sh stack-test.sh lockdep-check.sh" /root/vm.sh x86 "v-$k" run "$PWD/results/bzImage-$k" "$k"
+          done
+      - name: Collect
+        if: always()
+        run: |
+          sudo sh -c 'cp /root/out/* results/ || echo "no guest output"; for d in /root/vm/v-*; do cp $d/console-*.log results/ || true; done'
+          sudo chown -R "$USER" results; rm -f results/bzImage-*
+          { echo "### ${{ matrix.base }}"; echo '```'; grep -h -E '^(CHECK|BUILD-OK|base:|RESULT)|^== |^total:' results/drafts.log results/test-*.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: verify-drafts-${{ matrix.base }}
+          path: results
+  distro:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        series: [noble, resolute]
+    name: Launchpad test cases on ${{ matrix.series }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils curl
+      - name: Guest
+        env:
+          SERIES: ${{ matrix.series }}
+        run: mkdir -p results && sudo verify/distro.sh "$SERIES" "$PWD/results"
+      - name: Summary
+        if: always()
+        run: |
+          sudo chown -R "$USER" results
+          { echo "### ${{ matrix.series }}"; echo '```'; grep -h -E '^(RESULT|Linux |== )' results/test-*.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: verify-distro-${{ matrix.series }}
+          path: results

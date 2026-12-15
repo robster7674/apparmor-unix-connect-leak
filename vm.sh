@@ -48,8 +48,12 @@ run)
   for _ in $(seq 180); do $SSH test -e /root/cloud-init-done && break; sleep 10; done
   echo "accel=$ACCEL"
   $SSH 'uname -a; command -v bpftrace aa-exec apparmor_parser python3; cat /sys/kernel/security/lsm; echo; aa-enabled'
-  $SSH 'cat > /root/guest-test.sh' < /root/guest-test.sh
-  $SSH 'bash /root/guest-test.sh' 2>&1 | tee "/root/out/test-$N-$L.txt"
+  : > "/root/out/test-$N-$L.txt"
+  for t in ${TESTS:-guest-test.sh}; do   # TESTS: scripts staged in /root, run in this order
+    $SSH "cat > /root/$t" < "/root/$t"
+    echo "== $t" | tee -a "/root/out/test-$N-$L.txt"
+    $SSH "bash /root/$t" < /dev/null 2>&1 | tee -a "/root/out/test-$N-$L.txt"
+  done
   $SSH 'dmesg' > "/root/out/dmesg-$N-$L.txt" || true
   $SSH 'poweroff' || true
   for _ in $(seq 60); do kill -0 "$(cat "$V/qemu.pid")" 2>/dev/null || break; sleep 5; done

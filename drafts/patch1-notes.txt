@@ -1,0 +1,14 @@
+Reproducer, test scripts, CI workflow and full results:
+https://github.com/robster7674/apparmor-unix-connect-leak
+
+The assignment is unchanged in mainline 741be8d29b7e (2026-12-14) and
+in apparmor-next 6628e7d4c6b2; I read the source there and did not
+build or run those two commits. The newest kernels run are in the
+changelog above.
+
+Ubuntu's 6.8 kernel is not affected (its out-of-tree af_unix code
+leaves the label NULL at alloc and guards the assignment). Ubuntu's 7.0
+kernel is: reproduced on 7.0.0-44.
+
+A second, unrelated namespace leak found in the same hunt follows as a
+separate RFC patch (destroy_ns() never updates the labelset).
