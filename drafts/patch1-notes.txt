@@ -1,10 +1,11 @@
 Reproducer, test scripts, CI workflow and full results:
 https://github.com/robster7674/apparmor-unix-connect-leak
 
-The assignment is unchanged in mainline 741be8d29b7e (2026-12-14) and
-in apparmor-next 6628e7d4c6b2; I read the source there and did not
-build or run those two commits. The newest kernels run are in the
-changelog above.
+Commits tested: mainline 4405c18c95d2 (2026-11-18), c44104f3642d
+(2026-11-21) and 741be8d29b7e (2026-12-14), and apparmor-next
+6628e7d4c6b2. On the last two the patch applies with git am, builds
+with W=1 without warnings, and passes the test above under lockdep
+(CONFIG_PROVE_LOCKING) with no lockdep report.
 
 Ubuntu's 6.8 kernel is not affected (its out-of-tree af_unix code
 leaves the label NULL at alloc and guards the assignment). Ubuntu's 7.0

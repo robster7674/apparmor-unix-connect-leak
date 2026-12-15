@@ -22,8 +22,9 @@ Put the old label before the assignment, as
 apparmor_socket_post_create(), apparmor_socket_socketpair() and
 apparmor_sk_clone_security() already do.
 
-Tested under QEMU on 4405c18c95d2 (v7.4-rc3+) on x86_64, arm64 and
-riscv64, and on v6.18.64, v7.3.5 and c44104f3642d on x86_64: load a
+Tested under QEMU on x86_64, arm64 and riscv64 with mainline of
+2026-11-18 (v7.4-rc3+), and on x86_64 with v6.18.64, v7.3.5, mainline
+of 2026-12-14 (v7.4-rc7+) and apparmor-next (v7.4-rc1): load a
 profile, make N stream connects from a task confined by it, remove the
 profile and count aa_free_profile() calls with bpftrace. Unpatched, the
 profile is freed for N=0 and never for N=1 or N=20; patched, it is

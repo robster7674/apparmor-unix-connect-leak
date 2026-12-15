@@ -5,11 +5,17 @@ RFC because I would like your view on three points:
   reachable there. You may prefer to break the cycle elsewhere.
 - I have not identified a commit for a Fixes: tag. destroy_ns() has had
   this shape for a long time; I did not bisect.
-- I have not confirmed the test kernels had lockdep enabled, and I ran
-  this on v7.3.5 only. destroy_ns() is the same in mainline
-  741be8d29b7e (2026-12-14) and apparmor-next 6628e7d4c6b2, and the
-  patch applies to mainline with a 2-line offset, but I did not run it
-  there.
+- Not tested under lockdep. The test kernels for mainline
+  741be8d29b7e (2026-12-14) and apparmor-next 6628e7d4c6b2 had
+  CONFIG_PROVE_LOCKING, but lockdep turned itself off before
+  destroy_ns() ran: the test's mkdir of the namespace under
+  policy/namespaces/ gives a "possible recursive locking detected"
+  report (ns_mkdir_op() holds the parent directory's inode lock,
+  aafs_create() takes another at the same subclass through
+  simple_start_creating()). That report appears without this patch
+  too, on both trees. On both, this patch (on top of the
+  apparmor_unix_stream_connect() fix) applies with git am, builds with
+  W=1 without warnings, and frees the namespace in the tests below.
 
 Reproducer (stack-test.sh needs only aa-exec, apparmor_parser and
 bpftrace; ns-refs.sh reads an Incus namespace's count) and results:

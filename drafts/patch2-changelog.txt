@@ -21,14 +21,15 @@ unconfined), so tasks still running keep their confinement.
 
 Tested on v7.3.5 on x86_64, with the apparmor_unix_stream_connect()
 refcount fix applied so that leak does not mask this one: create a
-namespace, load a profile p, run a task under p//&:ns:unconfined,
-remove the namespace and p in either order and count aa_free_ns() calls
-with bpftrace. Without this patch the namespace is never freed; with it
-the namespace is freed in both orders. A namespace entered without a
-stack is freed either way. The namespace of an Incus 6.0 container,
-which kept one reference after the container was deleted, is freed too.
-A task in the stack whose profile denies a read is still denied after
-the namespace is removed.
+namespace, load a profile p, run a task under p//&:ns:unconfined, remove
+the namespace and p in either order and count aa_free_ns() calls with
+bpftrace. Without this patch the namespace is never freed; with it the
+namespace is freed in both orders. A namespace entered without a stack
+is freed either way. The namespace of an Incus 6.0 container, which kept
+one reference after the container was deleted, is freed too. A task in
+the stack whose profile denies a read is still denied after the
+namespace is removed. The same bpftrace test gives the same results on
+mainline of 2026-12-14 and on apparmor-next.
 
 The leak was found and this patch, its changelog and the test scripts
 were written with an AI coding assistant (Claude Code). I reviewed and
