@@ -46,7 +46,12 @@ check() { # label, patch file, object
   git diff --quiet "am-$l" "$4" && echo "CHECK $l-am-tree-identical OK" || echo "CHECK $l-am-tree-identical FAIL"
   git switch -q "$4"
   step "$l send-email dry run"
-  git send-email --dry-run --confirm=never --suppress-cc=bodycc "${RCPT[@]}" "$f" 2>&1 | tee "$OUT/$l-dryrun.txt"
+  # The runner's git comes from a PPA that git-email does not install against, so the dry run uses a clean Ubuntu 24.04
+  # container with the distribution's git and git-email.
+  docker run --rm -v "$P:$P:ro" -e GIT_AUTHOR_NAME="Draft Tester" -e GIT_AUTHOR_EMAIL=draft-tester@example.org \
+    -e GIT_COMMITTER_NAME="Draft Tester" -e GIT_COMMITTER_EMAIL=draft-tester@example.org ubuntu:24.04 bash -c \
+    'apt-get -qq update >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y git-email >/dev/null 2>&1; git --version; exec git send-email "$@"' \
+    _ --dry-run --confirm=never --suppress-cc=bodycc "${RCPT[@]}" "$f" 2>&1 | tee "$OUT/$l-dryrun.txt"
   echo "CHECK $l-stable-not-a-recipient $(grep -E '^(To|Cc):|RCPT|^\(mbox\)|Adding' "$OUT/$l-dryrun.txt" | grep -c 'stable@' || true) (want 0)"
   grep -m1 '^Subject:' "$OUT/$l-dryrun.txt"
   cp "$f" "$OUT/"

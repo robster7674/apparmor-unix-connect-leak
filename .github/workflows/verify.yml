@@ -27,7 +27,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            build-essential flex bison bc libelf-dev libssl-dev dwarves git git-email ca-certificates cpio kmod \
+            build-essential flex bison bc libelf-dev libssl-dev dwarves git ca-certificates cpio kmod \
             qemu-system-x86 qemu-utils cloud-image-utils python3 python3-ply python3-git rsync curl
       - name: Checklist steps and kernel builds
         env:
@@ -48,6 +48,7 @@ jobs:
       - name: Collect
         if: always()
         run: |
+          mkdir -p results
           sudo sh -c 'cp /root/out/* results/ || echo "no guest output"; for d in /root/vm/v-*; do cp $d/console-*.log results/ || true; done'
           sudo chown -R "$USER" results; rm -f results/bzImage-*
           { echo "### ${{ matrix.base }}"; echo '```'; grep -h -E '^(CHECK|BUILD-OK|base:|RESULT)|^== |^total:' results/drafts.log results/test-*.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
