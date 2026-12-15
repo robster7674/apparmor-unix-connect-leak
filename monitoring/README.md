@@ -5,6 +5,8 @@ reproducers in the repository root show the cause.
 
 ![Kernel memory dashboard on the CI host, 2026-11-15 to 2026-12-15](dashboard-2026-12-15.webp)
 
+The screenshot is of the dashboard in use, which also draws the busy-runner line that this copy leaves out (see below).
+
 ## Files
 
 | File | What it is |
@@ -12,11 +14,12 @@ reproducers in the repository root show the cause.
 | `kernel-memory.json` | The Grafana dashboard, in Grafana's import format (Dashboards → New → Import; pick your Prometheus data source). Variables: Job, Host, and the watch line in GiB (default 3). |
 | `slab-metrics.sh` | Splits SUnreclaim into slab caches and the rest for node_exporter's textfile collector. The comment at its top explains the split. Run as root, every 5 minutes. |
 | `install-slab-metrics.sh` | Installs it as `/usr/local/sbin/dt-slab-metrics` with a systemd timer (every 5 minutes). |
-| `kernel-memory-hourly.csv` | Hourly history of both hosts, 2026-10-15 to 2026-12-15, exported from their Prometheus. |
+| `kernel-memory-hourly.csv` | Hourly history of the CI host from 2026-10-15 and of the second host from 2026-10-27, to 2026-12-15, exported from their Prometheus. |
 | `export-history.py` | The script that wrote that CSV; run it against your own Prometheus. |
 | `history.py` | Reads the CSV and prints the growth per host and boot, the table below. |
 
-The two shell scripts are copies of the ones that ran on the hosts. Their comments name issues and hosts in the
+The two shell scripts are copies of the ones that ran on the hosts: `slab-metrics.sh` is byte for byte the installed
+file, and the installer's usage comment was rewritten for this directory. Their comments name issues and hosts in the
 project's own tracker, which is not public. The dashboard is a portable copy of the one in use (same panels and
 queries; its alert lines are one variable here). The original also drew a busy-runner line; it counted only two
 runner services, not the Incus sandboxes that leak, so this copy leaves it out.
@@ -47,7 +50,8 @@ from `slab-metrics.sh` `dt_slab_unreclaimable_caches_bytes`, `dt_sunreclaim_outs
 
 ## The data
 
-`python3 history.py` on the CSV gives (slope by least squares over each boot, first day after boot skipped):
+`python3 history.py` on the CSV gives (slope by least squares over each boot, first day after boot skipped; the output does not
+depend on the reader's timezone):
 
 | host | kernel | booted | window | days | SUnreclaim MiB | MiB/day | outside caches MiB/day |
 |---|---|---|---|---|---|---|---|
@@ -64,7 +68,7 @@ from `slab-metrics.sh` `dt_slab_unreclaimable_caches_bytes`, `dt_sunreclaim_outs
 
 - **ci-host** (24 GB, Ubuntu 24.04) runs CI jobs, each in its own Incus container with its own AppArmor namespace and
   profile. **second-host** runs Ubuntu 6.8 and 7.0 kernels too, and no CI jobs.
-- **6.8.0-147, until 2026-11-03:** up to 800 MiB a day, 11.8 GiB after 16 days, when CI jobs were OOM-killed. Traced
+- **6.8.0-147, until 2026-11-03:** about 800 MiB a day, 11.8 GiB after 16 days, when CI jobs were OOM-killed. Traced
   on 2026-11-04: 99% of the large allocations still unfreed at the end of a 30-minute window were AppArmor policy
   unpacking (`compute_fperms`, `compress_zstd` for the raw data, `aa_compat_map_policy`, `aa_dfa_unpack`), and
   `/sys/kernel/security/apparmor/policy/raw_data` held the policy of 226 containers that no longer existed.
@@ -74,10 +78,13 @@ from `slab-metrics.sh` `dt_slab_unreclaimable_caches_bytes`, `dt_sunreclaim_outs
   (measured from 2026-11-27) went from 677 to 984 MiB and never fell: its largest hourly drop is 0.3 MiB. Growth
   followed the jobs and stopped overnight. This is what the leaks in this repository add up to with the workaround
   in place: the controlled per-job figures are under Results.
-- **The fall on 2026-11-24** (1638 to 1410 MiB) came with SReclaimable falling from 5.0 to 1.5 GiB: an OOM that
-  evicted inodes, not a fix. It shows in the screenshot.
+- **The fall on 2026-11-24** (1638 to 1410 MiB) came with SReclaimable falling from 5.0 to 1.5 GiB. At minute
+  resolution it is one minute, 18:58 to 18:59 UTC, in which the page cache fell from 5.0 to 1.3 GiB and the kernel's
+  OOM-kill counter (`node_vmstat_oom_kill`, not in the CSV) went from 0 to 1: memory pressure that evicted inodes,
+  not a fix. It shows in the screenshot.
 - **second-host** grew 0 to 3 MiB a day on every kernel.
 
 SUnreclaim also holds other per-container kernel state (dying memory cgroups, for example), so these rates are an upper
-bound for what AppArmor keeps. There is no data from 2026-10-18 13:00 to 2026-10-22 11:00 UTC (the monitoring moved)
-and a two-hour gap on 2026-12-09.
+bound for what AppArmor keeps. Gaps: ci-host has no rows from 2026-10-18T14:00Z to 2026-10-22T10:00Z (the monitoring
+moved); both hosts miss 2026-12-09T10:00Z, and second-host misses seven single hours between 2026-10-30 and
+2026-11-01.

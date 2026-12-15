@@ -88,8 +88,8 @@ none of the stacked labels was ever freed, each holding 51 or 52 references.
 ## On the original host
 
 [`monitoring/`](monitoring/) has the Grafana dashboard that watched the CI host, the script behind its slab split, and
-two months of hourly data from that host and a second one without CI jobs, with a script that turns the data into the
-growth table. On Ubuntu 6.8.0-147 the host gained up to 800 MiB of unreclaimable kernel memory a day; with a workaround
+hourly data from that host (two months) and a second one without CI jobs (seven weeks), with a script that turns the data into the
+growth table. On Ubuntu 6.8.0-147 the host gained about 800 MiB of unreclaimable kernel memory a day; with a workaround
 in the CI sandbox and then Ubuntu 7.0.0-42 it still gains about 31 MiB a day, and the second host stays flat.
 
 ## The reproducer
