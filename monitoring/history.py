@@ -5,8 +5,9 @@
 
 For each host and boot it prints the kernel, the window used (the first day after boot is skipped: boot-time caches
 settle then), SUnreclaim at its start and end, the least-squares slope in MiB per day, and the same slope for the part of SUnreclaim outside slab caches where that series exists. Boots with
-less than two days of data are listed without figures.
+fewer than 24 hourly rows after their first day are listed without figures, as are rows without a kernel or boot time.
 """
+import calendar
 import csv
 import sys
 import time
@@ -16,7 +17,7 @@ MIB = 2 ** 20
 
 
 def ts(s):
-    return time.mktime(time.strptime(s, "%Y-%m-%dT%H:%MZ"))
+    return calendar.timegm(time.strptime(s, "%Y-%m-%dT%H:%MZ"))
 
 
 def slope(xs, ys):
@@ -29,13 +30,15 @@ def main(path):
     rows = list(csv.DictReader(open(path, newline="")))
     boots = OrderedDict()
     for r in rows:
+        if not r["kernel"] or not r["boot_time_utc"]:
+            continue
         boots.setdefault((r["host"], r["kernel"], r["boot_time_utc"]), []).append(r)
     print("| host | kernel | booted | window | days | SUnreclaim MiB | MiB/day | outside caches MiB/day |")
     print("|---|---|---|---|---|---|---|---|")
     for (host, kernel, boot), rs in boots.items():
         rs = [r for r in rs if ts(r["time_utc"]) >= ts(boot) + 86400]
         if len(rs) < 24:
-            print(f"| {host} | {kernel} | {boot} | (under two days) | | | | |")
+            print(f"| {host} | {kernel} | {boot} | (too few rows) | | | | |")
             continue
         t0 = ts(rs[0]["time_utc"])
         days = [(ts(r["time_utc"]) - t0) / 86400 for r in rs]

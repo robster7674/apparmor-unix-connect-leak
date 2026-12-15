@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Installs the slab split metric (#4204) on a host whose node_exporter has a textfile directory: slab-metrics.sh as
 # /usr/local/sbin/dt-slab-metrics and a timer that runs it every 5 minutes as root. Idempotent; re-run after the script
-# changes. provision.sh runs it on prod at every deploy; on rob-dev run it by hand from a checkout:
+# changes. Run it from this directory:
 #
-#   sudo infra/scripts/install-slab-metrics.sh
+#   sudo ./install-slab-metrics.sh
 #
 # SBIN_DIR, UNIT_DIR, TEXTFILE_DIR and SYSTEMCTL say where things go and what runs systemctl (the test's temp dir and
 # stand-in). Without the textfile directory it installs nothing and says so: nothing would scrape the file.

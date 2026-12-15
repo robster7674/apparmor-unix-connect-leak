@@ -5,10 +5,11 @@
       --start 2026-10-15 > kernel-memory-hourly.csv
 
 kernel-memory-hourly.csv in this directory was written by this script on 2026-12-15 from the original hosts' Prometheus,
-with the instances renamed ci-host and second-host. Points are Prometheus's value at each full hour (a range query with
+with the instances renamed ci-host and second-host. Rows without SUnreclaim, the kernel or the boot time are left out. Points are Prometheus's value at each full hour (a range query with
 a one-hour step), not averages.
 """
 import argparse
+import calendar
 import csv
 import json
 import sys
@@ -33,7 +34,7 @@ def main():
     ap.add_argument("--host", action="append", required=True, help="instance=alias")
     ap.add_argument("--start", required=True, help="YYYY-MM-DD (UTC)")
     a = ap.parse_args()
-    start = int(time.mktime(time.strptime(a.start, "%Y-%m-%d")) - time.timezone) // 3600 * 3600
+    start = calendar.timegm(time.strptime(a.start, "%Y-%m-%d"))
     end = int(time.time()) // 3600 * 3600
 
     def q(expr):
@@ -63,7 +64,7 @@ def main():
     w.writerow(cols)
     for alias, t in sorted(rows):
         r = rows[(alias, t)]
-        if "sunreclaim_bytes" in r:
+        if "sunreclaim_bytes" in r and "kernel" in r and "boot_time_utc" in r:
             w.writerow([time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(t)), alias] + [r.get(c, "") for c in cols[2:]])
 
 

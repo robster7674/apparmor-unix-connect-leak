@@ -52,11 +52,11 @@ from `slab-metrics.sh` `dt_slab_unreclaimable_caches_bytes`, `dt_sunreclaim_outs
 | host | kernel | booted | window | days | SUnreclaim MiB | MiB/day | outside caches MiB/day |
 |---|---|---|---|---|---|---|---|
 | ci-host | 6.8.0-147-generic | 2026-10-13T17:54Z | 2026-10-15 to 2026-10-18 | 3.2 | 507 to 1236 | 219.7 |  |
-| ci-host | 6.8.0-147-generic | 2026-10-18T13:49Z | 2026-10-22 to 2026-11-03 | 12.3 | 1448 to 12073 | 800.7 |  |
+| ci-host | 6.8.0-147-generic | 2026-10-18T13:49Z | 2026-10-22 to 2026-11-03 | 12.3 | 1448 to 12073 | 803.0 |  |
 | ci-host | 6.8.0-147-generic | 2026-11-03T18:53Z | 2026-11-04 to 2026-11-08 | 4.0 | 1634 to 1723 | 28.6 |  |
 | ci-host | 7.0.0-42-generic | 2026-11-08T18:55Z | 2026-11-09 to 2026-12-15 | 35.5 | 653 to 1972 | 31.2 | 15.5 |
 | second-host | 6.8.0-147-generic | 2026-10-27T09:46Z | 2026-10-28 to 2026-11-09 | 11.8 | 104 to 129 | 2.8 |  |
-| second-host | 7.0.0-42-generic | 2026-11-09T06:20Z | (under two days) | | | | |
+| second-host | 7.0.0-42-generic | 2026-11-09T06:20Z | (too few rows) | | | | |
 | second-host | 7.0.0-42-generic | 2026-11-10T02:27Z | 2026-11-11 to 2026-11-20 | 9.8 | 123 to 167 | 3.3 |  |
 | second-host | 7.0.0-43-generic | 2026-11-20T23:01Z | 2026-11-22 to 2026-11-27 | 5.3 | 146 to 144 | 1.8 |  |
 | second-host | 7.0.0-44-generic | 2026-11-27T08:35Z | 2026-11-28 to 2026-12-11 | 13.0 | 126 to 142 | 1.6 | -0.0 |
