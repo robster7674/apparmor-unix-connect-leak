@@ -77,7 +77,8 @@ depend on the reader's timezone):
 - **7.0.0-42, from 2026-11-08:** 31 MiB a day with the same workaround, still growing. The part outside slab caches
   (measured from 2026-11-27) went from 677 to 984 MiB and never fell: its largest hourly drop is 0.3 MiB. Growth
   followed the jobs and stopped overnight. This is what the leaks in this repository add up to with the workaround
-  in place: the controlled per-job figures are under Results.
+  in place: the controlled per-job figures are in the main
+  README ("Per-job cost").
 - **The fall on 2026-11-24** (1638 to 1410 MiB) came with SReclaimable falling from 5.0 to 1.5 GiB. At minute
   resolution it is one minute, 18:58 to 18:59 UTC, in which the page cache fell from 5.0 to 1.3 GiB and the kernel's
   OOM-kill counter (`node_vmstat_oom_kill`, not in the CSV) went from 0 to 1: memory pressure that evicted inodes,
